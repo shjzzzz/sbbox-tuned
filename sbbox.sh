@@ -113,7 +113,7 @@ hyjpt="${hyjpt:-}"                          # Hysteria2 跳跃端口，默认关
 hyobfs="${hyobfs:-1}"                       # Hysteria2 salamander 混淆，默认开启；关闭用 hyobfs=0
 hyobfs_pw="${hyobfs_pw:-}"                  # 混淆密码（默认独立随机值）
 hymask="${hymask:-local}"                   # Hysteria2 伪装：默认 local 本地静态站（零延迟/零外网依赖）；也可填 https://... 反代、file:///路径 或 none 静态 404
-hy_bbr_profile="${hy_bbr_profile:-standard}" # Hysteria2 BBR 策略（sing-box 1.14+）：standard（默认稳态）/ conservative / aggressive（仅非 Brutal 时生效）
+hy_bbr_profile="${hy_bbr_profile:-aggressive}" # Hysteria2 BBR 策略（sing-box 1.14+）：aggressive（默认高抢占起速）/ standard / conservative（仅非 Brutal 时生效）
 sblevel_env="${sblevel:-}"                   # 记下用户是否显式传了 sblevel：没传时 load_state 才用磁盘上保存的值
 sblevel="${sblevel:-error}"                 # 服务端日志级别：error（默认，只记真正的错误）/ off（完全不落盘）/ warn / info
 blkport="${blkport:-1}"                     # 阻断出站邮件/SMB 端口（防凭据外泄后被拿去发垃圾邮件），关闭用 blkport=0
@@ -1909,8 +1909,8 @@ installsb() {
         "strategy": "'"$sb_strategy"'",
         "disable_cache": false,
         "optimistic": true,
-        "timeout": "5s",
-        "cache_capacity": 4096
+        "timeout": "3s",
+        "cache_capacity": 8192
     },'
   else
     dns_block='    "dns": {
@@ -1990,7 +1990,7 @@ EOF
                 { "uuid": "$uuid_tu", "password": "$pw_tu" }
             ],
             "congestion_control": "bbr",
-            "zero_rtt_handshake": false,
+            "zero_rtt_handshake": true,
             "auth_timeout": "8s",
             "heartbeat": "10s",
             "udp_timeout": "300s",
@@ -2026,10 +2026,10 @@ EOF
       # 不设带宽 → 客户端统一走 BBR。bbr_profile 是 sing-box 1.14 新增项，
       # 不写等价于 standard；显式写出来是为了这条策略不随上游默认值漂移。
       #   conservative 更让路、standard 长期稳态均衡（默认）、aggressive 高抢占（弱网易抖动）。
-      local _bbr_prof="${hy_bbr_profile:-standard}"
+      local _bbr_prof="${hy_bbr_profile:-aggressive}"
       case "$_bbr_prof" in
         conservative|standard|aggressive) ;;
-        *) _bbr_prof="standard" ;;
+        *) _bbr_prof="aggressive" ;;
       esac
       hy_bw="            \"ignore_client_bandwidth\": true,
             \"bbr_profile\": \"$_bbr_prof\",
@@ -2117,8 +2117,8 @@ MASQEOF
             "udp_timeout": "300s",
             "idle_timeout": "60s",
             "keep_alive_period": "10s",
-            "stream_receive_window": "8MB",
-            "connection_receive_window": "16MB",
+            "stream_receive_window": "32MB",
+            "connection_receive_window": "64MB",
             "users": [
                 { "password": "$pw_hy" }
             ],
@@ -2337,7 +2337,7 @@ EOF
   cat >> "$SB_CONF" <<EOF
     ],
     "outbounds": [
-        { "type": "direct", "tag": "direct", "tcp_fast_open": false, "udp_fragment": true, "bind_address_no_port": true }
+        { "type": "direct", "tag": "direct", "tcp_fast_open": true, "tcp_keep_alive": "30s", "tcp_keep_alive_interval": "5s", "udp_fragment": true, "bind_address_no_port": true }
     ],
     "route": {
         "rules": [
@@ -2563,7 +2563,7 @@ gen_client() {
       1|on|yes|true) [ -n "$tuech_config" ] && tuic_ech="&ech=$(printf %s "$tuech_config" | base64 | tr -d '\n')" ;;
     esac
     # TUIC v5 显式声明 version=5（Shadowrocket 强依赖，避免误判为 v4 握手失败）并保留 security=tls（v2rayN 强校验），对齐 argosbx 升级为 bbr
-    tuic_link="tuic://$uuid_tu:$(rawurlencode "$pw_tu")@$add:$port_tu?version=5&security=tls&congestion_control=bbr&udp_relay_mode=native&alpn=h3&sni=$sni&insecure=$jhins&allowInsecure=$jhins&allow_insecure=$jhins$tuic_pcs$tuic_pin$tuic_ech#TUIC"
+    tuic_link="tuic://$uuid_tu:$(rawurlencode "$pw_tu")@$add:$port_tu?version=5&security=tls&congestion_control=bbr&udp_relay_mode=native&reduce_rtt=1&alpn=h3&sni=$sni&insecure=$jhins&allowInsecure=$jhins&allow_insecure=$jhins$tuic_pcs$tuic_pin$tuic_ech#TUIC"
     echo "$tuic_link" >> "$SB_LINK"
     echo "💣【 4 Tuic (QUIC 备选) 】节点信息如下："
     echo "$tuic_link"; echo
@@ -3284,10 +3284,10 @@ gen_client_sbox() {
     if [ -n "$hyup" ] && [ -n "$hydown" ]; then
       hy_client_bw="\"up_mbps\": $hyup, \"down_mbps\": $hydown,"
     else
-      local _sb_bbr_prof="${hy_bbr_profile:-standard}"
+      local _sb_bbr_prof="${hy_bbr_profile:-aggressive}"
       case "$_sb_bbr_prof" in
         conservative|standard|aggressive) ;;
-        *) _sb_bbr_prof="standard" ;;
+        *) _sb_bbr_prof="aggressive" ;;
       esac
       hy_client_bw="\"bbr_profile\": \"$_sb_bbr_prof\","
     fi
@@ -3300,8 +3300,8 @@ gen_client_sbox() {
         '"$hy_client_bw"'
         "idle_timeout": "60s",
         "keep_alive_period": "10s",
-        "stream_receive_window": "8MB",
-        "connection_receive_window": "16MB",
+        "stream_receive_window": "32MB",
+        "connection_receive_window": "64MB",
         "password": "'"$pw_hy"'",'"$hyobfs_json"'
         "udp_fragment": true,
         "bind_address_no_port": true,
@@ -3390,7 +3390,7 @@ gen_client_sbox() {
         "congestion_control": "bbr",
         "udp_over_stream": false,
         '"$tuic_udp"'
-        "zero_rtt_handshake": false,
+        "zero_rtt_handshake": true,
         "heartbeat": "10s",
         "udp_fragment": true,
         "bind_address_no_port": true,
@@ -3638,10 +3638,10 @@ gen_client_clash() {
     up: \"$hyup Mbps\"
     down: \"$hydown Mbps\""
     else
-      local _cl_bbr_prof="${hy_bbr_profile:-standard}"
+      local _cl_bbr_prof="${hy_bbr_profile:-aggressive}"
       case "$_cl_bbr_prof" in
         conservative|standard|aggressive) ;;
-        *) _cl_bbr_prof="standard" ;;
+        *) _cl_bbr_prof="aggressive" ;;
       esac
       hy_clash_bw="
     bbr-profile: $_cl_bbr_prof"
@@ -3655,10 +3655,10 @@ gen_client_clash() {
     alpn: [h3]$hyobfs_yaml$hy_ports_yaml
     sni: $sni
     skip-cert-verify: $msins
-    initial-stream-receive-window: 4194304
-    max-stream-receive-window: 8388608
-    initial-connection-receive-window: 8388608
-    max-connection-receive-window: 16777216"
+    initial-stream-receive-window: 8388608
+    max-stream-receive-window: 33554432
+    initial-connection-receive-window: 16777216
+    max-connection-receive-window: 67108864"
     groups="$groups
       - SB-Hysteria2-BBR"
   fi
@@ -3702,7 +3702,7 @@ gen_client_clash() {
     uuid: $uuid_tu
     password: $pw_tu
     alpn: [h3]
-    reduce-rtt: false
+    reduce-rtt: true
     heartbeat-interval: 10000
     request-timeout: 8000
     udp-relay-mode: native

@@ -181,10 +181,10 @@ set -u
 def_route=$(ip -4 route show default 2>/dev/null | head -1)
 def_dev=$(awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' <<< "$def_route")
 
-# 1. 默认路由初始窗口 initcwnd / initrwnd = 16（1 RTT 完成 TLS 握手，减少跨国链路首包突发重传）
+# 1. 默认路由初始窗口 initcwnd 20 / initrwnd 32（1 RTT 完成 PQ TLS 握手并加快跨国下行起速）
 if [[ -n "$def_route" ]]; then
   clean_route=$(sed 's/ initcwnd [0-9]*//g; s/ initrwnd [0-9]*//g' <<< "$def_route")
-  ip route change $clean_route initcwnd 16 initrwnd 16 2>/dev/null || true
+  ip route change $clean_route initcwnd 20 initrwnd 32 2>/dev/null || true
 fi
 
 # 2. 出口网卡 MTU 锁定 1500、DHCP 续约保护、TCP MSS 钳制、UDP 旁路与硬件卸载
@@ -208,7 +208,7 @@ if [[ -n "$def_dev" ]]; then
   fi
   if command -v dhcpcd >/dev/null 2>&1; then
     cat > /etc/dhcpcd.exit-hook <<'MTUHOOK'
-# 由统一调优维护：DHCP 续约后锁定路由 MTU=1500 并恢复 initcwnd/initrwnd=16
+# 由统一调优维护：DHCP 续约后锁定路由 MTU=1500 并恢复 initcwnd 20 / initrwnd 32
 case "$reason" in BOUND|RENEW|REBIND|REBOOT|STATIC)
   ip -4 route show dev "$interface" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="mtu" && $(i+1)>1500){print; break}}' | sed 's/ mtu [0-9]*//' | while read -r r; do
     ip route change $r dev "$interface" mtu 1500 2>/dev/null || true
@@ -216,7 +216,7 @@ case "$reason" in BOUND|RENEW|REBIND|REBOOT|STATIC)
   def_route=$(ip -4 route show default dev "$interface" 2>/dev/null | head -1)
   if [ -n "$def_route" ]; then
     clean_route=$(sed 's/ initcwnd [0-9]*//g; s/ initrwnd [0-9]*//g' <<< "$def_route")
-    ip route change $clean_route initcwnd 16 initrwnd 16 2>/dev/null || true
+    ip route change $clean_route initcwnd 20 initrwnd 32 2>/dev/null || true
   fi
   ;;
 esac
@@ -353,7 +353,7 @@ WantedBy=multi-user.target
 NICUNITEOF
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$UNIFIED_NIC_UNIT" >/dev/null 2>&1 \
-      && info "网卡层调优已挂开机自启并激活（${UNIFIED_NIC_UNIT}：MTU1500 / fq / initcwnd 16 / RPS）" \
+      && info "网卡层调优已挂开机自启并激活（${UNIFIED_NIC_UNIT}：MTU1500 / fq / initcwnd 20 initrwnd 32 / RPS）" \
       || warn "启用 ${UNIFIED_NIC_UNIT} 失败"
   elif [[ -d /etc/local.d ]]; then
     ln -sf "$UNIFIED_NIC_BIN" "$UNIFIED_NIC_OPENRC" 2>/dev/null || true
@@ -590,20 +590,20 @@ unified_tuning_on() {
   if [[ "$MEM_MB" -ge 16384 ]]; then
     TUNE_TIER="large"
     SOCK_MEM_MAX=67108864; TCP_MEM_MAX=67108864
-    SOCK_MEM_DEF=1048576;  UDP_MEM_MIN=65536
-    TCP_RMEM_DEF=262144;   TCP_WMEM_DEF=262144
+    SOCK_MEM_DEF=4194304;  UDP_MEM_MIN=131072
+    TCP_RMEM_DEF=524288;   TCP_WMEM_DEF=524288
     NETDEV_BACKLOG=32768;  CONNTRACK_MAX=1048576
-    NETDEV_BUDGET=1200;    NETDEV_BUDGET_USECS=4000; OPTMEM_MAX=131072
+    NETDEV_BUDGET=1200;    NETDEV_BUDGET_USECS=4000; OPTMEM_MAX=524288
     MIN_FREE_KB=131072;    DIRTY_BG_BYTES=67108864;  DIRTY_BYTES=268435456; ZRAM_SIZE="4G"
     TCP_MEM_VAL="$(( MEM_PAGES * 12 / 100 )) $(( MEM_PAGES * 20 / 100 )) $(( MEM_PAGES * 33 / 100 ))"
     UDP_MEM_VAL="$(( MEM_PAGES * 4 / 100 )) $(( MEM_PAGES * 8 / 100 )) $(( MEM_PAGES * 16 / 100 ))"
   elif [[ "$MEM_MB" -ge 4096 ]]; then
     TUNE_TIER="medium"
     SOCK_MEM_MAX=67108864; TCP_MEM_MAX=67108864
-    SOCK_MEM_DEF=524288;   UDP_MEM_MIN=65536
+    SOCK_MEM_DEF=2097152;  UDP_MEM_MIN=131072
     TCP_RMEM_DEF=262144;   TCP_WMEM_DEF=262144
     NETDEV_BACKLOG=32768;  CONNTRACK_MAX=262144
-    NETDEV_BUDGET=1200;    NETDEV_BUDGET_USECS=4000; OPTMEM_MAX=131072
+    NETDEV_BUDGET=1200;    NETDEV_BUDGET_USECS=4000; OPTMEM_MAX=262144
     MIN_FREE_KB=65536;     DIRTY_BG_BYTES=33554432;  DIRTY_BYTES=134217728; ZRAM_SIZE="2G"
     TCP_MEM_VAL="$(( MEM_PAGES * 10 / 100 )) $(( MEM_PAGES * 18 / 100 )) $(( MEM_PAGES * 28 / 100 ))"
     UDP_MEM_VAL="$(( MEM_PAGES * 4 / 100 )) $(( MEM_PAGES * 7 / 100 )) $(( MEM_PAGES * 12 / 100 ))"
@@ -708,12 +708,12 @@ unified_tuning_on() {
   _u_try_sysctl net.ipv4.tcp_keepalive_intvl 10
   _u_try_sysctl net.ipv4.tcp_keepalive_probes 6
   _u_try_sysctl net.ipv4.tcp_retries2 12
-  _u_try_sysctl net.ipv4.tcp_syn_retries 3
-  _u_try_sysctl net.ipv4.tcp_synack_retries 2
+  _u_try_sysctl net.ipv4.tcp_syn_retries 4
+  _u_try_sysctl net.ipv4.tcp_synack_retries 3
 
   # ---------- 5. 临时端口段与全量服务监听端口保护 ----------
   _u_try_sysctl net.ipv4.ip_local_port_range "10000 65000"
-  local _base_ports="8001-8003,8443,8445-8447,10489,10723,10800-10809,11801-11806,13547,16387,17781,18048,18448,18793,19142,23106,25742,27295,27668,27802,28443,29390,29879,38969,62808"
+  local _base_ports="8001-8004,8443,8445-8447,10489,10723,10800-10809,11801-11806,13547,16387,17781,18048,18448,18793,19142,23106,25742,27295,27668,27802,28443,29390,29879,38969,62808"
   local _sb_ports="" _pf
   for _pf in "${SB_HOME:-/root/sbbox}"/port_* "${SB_HOME:-/root/sbbox}"/subport "${SB_HOME:-/root/sbbox}"/api_port; do
     [[ -f "$_pf" ]] && _sb_ports="${_sb_ports},$(tr -dc '0-9' < "$_pf")"
@@ -746,6 +746,8 @@ unified_tuning_on() {
     _u_try_sysctl net.netfilter.nf_conntrack_tcp_timeout_time_wait 30
     _u_try_sysctl net.netfilter.nf_conntrack_tcp_timeout_close_wait 15
     _u_try_sysctl net.netfilter.nf_conntrack_tcp_timeout_fin_wait 15
+    _u_try_sysctl net.netfilter.nf_conntrack_udp_timeout 60
+    _u_try_sysctl net.netfilter.nf_conntrack_udp_timeout_stream 300
   fi
 
   # ---------- 7. 虚拟内存、磁盘回写与内核自愈 ----------
