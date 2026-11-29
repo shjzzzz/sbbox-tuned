@@ -42,8 +42,17 @@ SB_LOG="$SB_HOME/sb.log"
 SB_LINK="$SB_HOME/nodes.txt"
 SUB_DIR="$SB_HOME/websub"
 CERT_DIR="$SB_HOME/cert"
-SYSCTL_CONF="/etc/sysctl.d/99-sbbox.conf"
-LIMITS_CONF="/etc/security/limits.d/99-sbbox.conf"
+SYSCTL_CONF="/etc/sysctl.d/99-unified-tuning.conf"
+LIMITS_CONF="/etc/security/limits.d/99-unified-tuning.conf"
+UNIFIED_TUNING_LIB="/usr/local/lib/unified-tuning.sh"
+load_unified_tuning() {
+  if [ ! -r "$UNIFIED_TUNING_LIB" ]; then
+    echo "未找到统一调优库: ${UNIFIED_TUNING_LIB}" >&2
+    return 1
+  fi
+  # shellcheck source=/usr/local/lib/unified-tuning.sh
+  . "$UNIFIED_TUNING_LIB"
+}
 SB_SERVICE="sbbox"
 SB_SEC_DIR="$SB_HOME/sec"
 SBBOX_VERSION="v2.8.00"
@@ -1286,15 +1295,23 @@ NICUNITEOF
 }
 
 remove_nic_tuning() {
-  if [ -f "/etc/systemd/system/$NIC_TUNE_UNIT" ]; then
-    systemctl disable "$NIC_TUNE_UNIT" >/dev/null 2>&1 || true
-    rm -f "/etc/systemd/system/$NIC_TUNE_UNIT"
-    systemctl daemon-reload >/dev/null 2>&1 || true
-  fi
-  rm -f "$NIC_TUNE_BIN" "$NIC_TUNE_OPENRC"
+  local u
+  for u in unified-nic.service sbbox-nic.service; do
+    if [ -f "/etc/systemd/system/${u}" ]; then
+      systemctl disable "$u" >/dev/null 2>&1 || true
+      rm -f "/etc/systemd/system/${u}"
+    fi
+  done
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  rm -f /usr/local/sbin/unified-nic-tune /etc/local.d/unified-nic.start "$NIC_TUNE_BIN" "$NIC_TUNE_OPENRC"
 }
 
 apply_tuning() {
+  load_unified_tuning && unified_tuning_on "sbbox"
+  return $?
+}
+
+_legacy_apply_tuning_unused() {
   local SYSCTL_APPLIED=() SYSCTL_SKIPPED=() TUNING_BBR_OK=false
   local MEM_MB CPU_CORES ARCH PAGE_SIZE MEM_PAGES
   local TUNE_TIER SOCK_MEM_MAX TCP_MEM_MAX NETDEV_BACKLOG CONNTRACK_MAX NETDEV_BUDGET
@@ -1618,89 +1635,11 @@ DROPINEOF
 }
 
 tune_off() {
-  info "回滚 sbbox 流控调优……"
-  # 网卡层：把队列规则交还给系统默认（default_qdisc 此时已随 sysctl 一起移除），
-  # 卸载选项保持开启——GRO/GSO 属于网卡通用能力，关掉反而可能损害其他服务。
-  if [ -s "$SB_HOME/nic" ] && command -v tc >/dev/null 2>&1; then
-    local nic; nic=$(cat "$SB_HOME/nic")
-    tc qdisc del dev "$nic" root >/dev/null 2>&1 && \
-      info "网卡 $nic 队列规则已交还系统默认" || true
-  fi
-  rm -f "$SB_HOME/nic" "$SB_HOME/nic_tuned" 2>/dev/null
-  remove_nic_tuning
-  rm -f "$SYSCTL_CONF" 2>/dev/null
-  rm -f "$LIMITS_CONF" 2>/dev/null
-  rm -f /etc/modules-load.d/sbbox-conntrack.conf 2>/dev/null
-  local dir="/etc/systemd/system/${SB_SERVICE}.service.d"
-  rm -f "${dir}/10-sbbox.conf"
-  local legacy="${dir}/override.conf"
-  if [ -f "$legacy" ]; then
-    if [ "$(grep -vE '^\s*(#|$)' "$legacy" | tr -d '[:space:]')" = "[Service]LimitNOFILE=1048576LimitNPROC=infinity" ] || \
-       [ "$(grep -vE '^\s*(#|$)' "$legacy" | tr -d '[:space:]')" = "[Service]LimitNOFILE=1048576LimitNPROC=infinityEnvironment=\"GOGC=200\"" ]; then
-      rm -f "$legacy"
-    fi
-  fi
-  rmdir "$dir" 2>/dev/null || true
-  # 与 fs.nr_open 对齐用的 DefaultLimitNOFILE drop-in 也一并移除（见
-  # align_default_nofile）。删掉后 systemd 回到 /etc/systemd/system.conf 的值。
-  if [ -f /etc/systemd/system.conf.d/10-sbbox-nofile.conf ]; then
-    rm -f /etc/systemd/system.conf.d/10-sbbox-nofile.conf
-    rmdir /etc/systemd/system.conf.d 2>/dev/null || true
-    systemctl daemon-reexec >/dev/null 2>&1 || true
-  fi
-  sysctl --system >/dev/null 2>&1 || true
-  info "已移除全部 sbbox 调优配置（BBR 等运行时参数将由系统默认接管）"
+  load_unified_tuning && unified_tuning_off
 }
 
 tune_show() {
-  local MEM_MB CPU_CORES ARCH TUNE_TIER buf_mb cap_mb
-  MEM_MB=$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
-  CPU_CORES=$(nproc 2>/dev/null || echo 1)
-  ARCH=$(uname -m 2>/dev/null || echo unknown)
-  if [ "$MEM_MB" -ge 16384 ]; then TUNE_TIER="large"; buf_mb=128; cap_mb=128;
-  elif [ "$MEM_MB" -ge 4096 ]; then TUNE_TIER="medium"; buf_mb=128; cap_mb=128;
-  elif [ "$MEM_MB" -ge 1536 ]; then TUNE_TIER="entry"; buf_mb=32; cap_mb=32;
-  else TUNE_TIER="small"; buf_mb=16; cap_mb=16; fi
-
-  echo -e "${CYAN}[+] 流控状态${NC}"
-  echo -e "  推荐缓冲区：             ${GREEN}${buf_mb}MB${NC}"
-  echo -e "  内存保护上限：           ${GREEN}${cap_mb}MB${NC}"
-  echo -e "  队列算法：               ${GREEN}$(sysctl_get net.core.default_qdisc)${NC}"
-  echo -e "  拥塞控制：               ${GREEN}$(sysctl_get net.ipv4.tcp_congestion_control)${NC}"
-  # BBR 有 v1 / v3 两代，sysctl 里都叫 "bbr"，只看名字分不出来。
-  # v3 把 ECN 与丢包率纳入控制环、ProbeBW 改为轮次推进、并预留 ~15% Headroom。
-  printf '  %-32s %s\n' "  └─ BBR 版本" "$(detect_bbr_version)"
-  echo -e "  tcp_wmem:                 ${GREEN}$(sysctl_get net.ipv4.tcp_wmem)${NC}"
-  echo -e "  tcp_rmem:                 ${GREEN}$(sysctl_get net.ipv4.tcp_rmem)${NC}"
-  echo -e "  tcp_limit_output_bytes:   ${GREEN}$(sysctl_get net.ipv4.tcp_limit_output_bytes)${NC}"
-  echo -e "  tcp_slow_start_after_idle: ${GREEN}$(sysctl_get net.ipv4.tcp_slow_start_after_idle)${NC}"
-  printf '  %-32s %s\n' "net.core.rmem_max"               "$(sysctl_get net.core.rmem_max)"
-  printf '  %-32s %s\n' "net.ipv4.tcp_fastopen"           "$(sysctl_get net.ipv4.tcp_fastopen)"
-  printf '  %-32s %s\n' "机型 / 调优档位" "${CPU_CORES} 核 / ${MEM_MB} MB / ${ARCH} → ${TUNE_TIER}"
-  # 网卡层：QUIC 的 pacing 取决于真实网卡的队列规则，而非 sysctl 的 default_qdisc
-  local _nic; _nic=$(default_nic)
-  if [ -n "$_nic" ]; then
-    printf '  %-32s %s\n' "网卡 $_nic 队列规则" \
-      "$(tc qdisc show dev "$_nic" 2>/dev/null | head -1 | awk '{print $2}' || echo n/a)"
-    if command -v ethtool >/dev/null 2>&1; then
-      printf '  %-32s %s\n' "网卡 $_nic 卸载(GRO/GSO)" \
-        "$(ethtool -k "$_nic" 2>/dev/null | awk -F': ' '/^(generic-receive-offload|generic-segmentation-offload)/{printf "%s=%s ",substr($1,9,3),$2}' || echo n/a)"
-    fi
-  fi
-  if [ -f "$SYSCTL_CONF" ]; then
-    printf '  %-32s %s\n' "调优配置文件" "$SYSCTL_CONF（已启用）"
-    echo ""
-    echo -e "${CYAN}[+] ${SYSCTL_CONF}${NC}"
-    cat "$SYSCTL_CONF"
-  elif [ -f /etc/sysctl.d/99-xray-xhttp.conf ]; then
-    printf '  %-32s %s\n' "调优配置文件" "/etc/sysctl.d/99-xray-xhttp.conf（已由 xh 启用生效）"
-    echo ""
-    echo -e "${CYAN}[+] /etc/sysctl.d/99-xray-xhttp.conf${NC}"
-    cat /etc/sysctl.d/99-xray-xhttp.conf
-  else
-    printf '  %-32s %s\n' "调优配置文件" "未启用（安装期默认已开启，可手动 sbbox tune on 启用）"
-  fi
-  [ -f "$LIMITS_CONF" ] && { echo ""; echo -e "${CYAN}[+] ${LIMITS_CONF}${NC}"; cat "$LIMITS_CONF"; }
+  load_unified_tuning && unified_tuning_show
 }
 
 # 判断某 UDP 端口是否被 nat 表里「端口段」类规则劫持（DNAT/REDIRECT 到别处）。
@@ -6152,7 +6091,7 @@ _menu_define() {
     "📋 云端安全组放行端口排查 (ports)::cmd_ports")
 
   MENU_NET=("[3] 系统网络与流控调优"
-    "系统层流控调优 (BBRv3 + FQ + 自适应缓冲区)::menu_onoff cmd_tune"
+    "统一本机与网络流控调优 (BBRv3 + FQ + ZRAM + 系统优化)::menu_onoff cmd_tune"
     "TCP Brutal 极速加速模式与速率调节 (brutal)::menu_choose MENU_BRUTAL"
     "极速优化客户端上/下行带宽 (speed)::menu_choose MENU_SPEED"
     "TCP ECN 显式拥塞通知开关 (ecn)::menu_onoff cmd_ecn"
@@ -6862,109 +6801,12 @@ cmd_tune() {
 
 # TCP ECN (Explicit Congestion Notification) 拥塞通知控制
 cmd_ecn() {
-  local action="${1:-show}"
-  case "$action" in
-    show|status)
-      echo ""
-      echo -e "${CYAN}=== TCP ECN (Explicit Congestion Notification) 状态 ===${NC}"
-      local cur_ecn cur_fallback
-      cur_ecn=$(sysctl -n net.ipv4.tcp_ecn 2>/dev/null || echo "n/a")
-      cur_fallback=$(sysctl -n net.ipv4.tcp_ecn_fallback 2>/dev/null || echo "n/a")
-      if [ "$cur_ecn" = "1" ]; then
-        echo -e "  当前状态:       ${GREEN}已开启 (1 - 主动双向协商)${NC}"
-      elif [ "$cur_ecn" = "2" ]; then
-        echo -e "  当前状态:       ${YELLOW}被动协商 (2 - 仅响应对端 ECN 请求)${NC}"
-      else
-        echo -e "  当前状态:       ${RED}已关闭 (0)${NC}"
-      fi
-      echo -e "  自动回退黑洞:   ${cur_fallback} (1=开启，遇到不支持 ECN 的坏中间盒自动回退)"
-      local ce_stat
-      ce_stat=$(nstat -az 2>/dev/null | grep -iE 'DeliveredCE|InCEPkts' | awk '{printf "%s: %s  ", $1, $2}')
-      echo -e "  路径 CE 标记:   ${ce_stat:-无记录或0}"
-      echo ""
-      echo -e "说明："
-      echo -e "  • ECN 允许网络路由器在缓冲区打满前向 TCP 端点标记拥塞（CE 标记），避免直接丢包。"
-      echo -e "  • 配合当前主机的 BBRv3 内核，可实现极低抖动拥塞控制响应。"
-      echo -e "  • 快捷命令:"
-      echo -e "      sbbox ecn on       # 开启主动双向 ECN 协商 (tcp_ecn=1)"
-      echo -e "      sbbox ecn off      # 关闭 ECN 协商 (tcp_ecn=0)"
-      echo ""
-      ;;
-    on)
-      info "正在开启 TCP ECN..."
-      sysctl -w net.ipv4.tcp_ecn=1 >/dev/null 2>&1 || true
-      sysctl -w net.ipv4.tcp_ecn_fallback=1 >/dev/null 2>&1 || true
-      if [ -f "$SYSCTL_CONF" ]; then
-        sed -i -E 's/^#?net\.ipv4\.tcp_ecn[[:space:]]*=.*/net.ipv4.tcp_ecn = 1/' "$SYSCTL_CONF" 2>/dev/null || true
-        sed -i -E 's/^#?net\.ipv4\.tcp_ecn_fallback[[:space:]]*=.*/net.ipv4.tcp_ecn_fallback = 1/' "$SYSCTL_CONF" 2>/dev/null || true
-      fi
-      if [ -f "/etc/sysctl.d/99-xray-xhttp.conf" ]; then
-        sed -i -E 's/^#?net\.ipv4\.tcp_ecn[[:space:]]*=.*/net.ipv4.tcp_ecn = 1/' "/etc/sysctl.d/99-xray-xhttp.conf" 2>/dev/null || true
-        sed -i -E 's/^#?net\.ipv4\.tcp_ecn_fallback[[:space:]]*=.*/net.ipv4.tcp_ecn_fallback = 1/' "/etc/sysctl.d/99-xray-xhttp.conf" 2>/dev/null || true
-      fi
-      info "TCP ECN 已成功开启 (net.ipv4.tcp_ecn=1, tcp_ecn_fallback=1)！"
-      ;;
-    off)
-      info "正在关闭 TCP ECN..."
-      sysctl -w net.ipv4.tcp_ecn=0 >/dev/null 2>&1 || true
-      if [ -f "$SYSCTL_CONF" ]; then
-        sed -i -E 's/^#?net\.ipv4\.tcp_ecn[[:space:]]*=.*/net.ipv4.tcp_ecn = 0/' "$SYSCTL_CONF" 2>/dev/null || true
-      fi
-      if [ -f "/etc/sysctl.d/99-xray-xhttp.conf" ]; then
-        sed -i -E 's/^#?net\.ipv4\.tcp_ecn[[:space:]]*=.*/net.ipv4.tcp_ecn = 0/' "/etc/sysctl.d/99-xray-xhttp.conf" 2>/dev/null || true
-      fi
-      info "TCP ECN 已关闭 (net.ipv4.tcp_ecn=0)！"
-      ;;
-    *)
-      echo "用法: sbbox ecn [show|on|off]"
-      ;;
-  esac
+  load_unified_tuning && unified_ecn_cmd "${1:-show}" "sbbox"
 }
 
 # sysctl 参数冲突与优先级覆盖检测
 cmd_conflict() {
-  local ours="99-sbbox.conf" d=/etc/sysctl.d
-  echo -e "${CYAN}[+] sysctl 配置冲突检测${NC}"
-  [ -f "$SYSCTL_CONF" ] || { info "本项目未写入 sysctl（系统层调优关闭），无冲突可言"; echo ""; return 0; }
-
-  local ourkeys conflict=0
-  ourkeys=$(sed 's/#.*//; s/=.*//; s/[[:space:]]//g' "$SYSCTL_CONF" | grep -E '^[a-z]' | sort -u)
-
-  local f base dup
-  for f in "$d"/*.conf; do
-    [ -f "$f" ] || continue
-    base=$(basename "$f")
-    [ "$base" = "$ours" ] && continue
-    dup=$(sed 's/#.*//; s/=.*//; s/[[:space:]]//g' "$f" | grep -E '^[a-z]' | sort -u |
-          comm -12 - <(echo "$ourkeys") 2>/dev/null)
-    [ -z "$dup" ] && continue
-    conflict=1
-    if [ "$base" \> "$ours" ]; then
-      echo -e "  ${RED}[!!]${NC} $base 排在本项目之后，会**覆盖**以下参数："
-    else
-      echo -e "  ${YELLOW}[--]${NC} $base 与本项目重叠，但排序在前，被本项目覆盖（当前无害）："
-    fi
-    echo "$dup" | sed 's/^/         /'
-  done
-  [ "$conflict" -eq 0 ] && echo -e "  ${GREEN}[OK]${NC}   未发现与其它 sysctl 文件的参数重叠"
-
-  local junk
-  junk=$(ls "$d" 2>/dev/null | grep -vE '\.conf$|^README' || true)
-  if [ -n "$junk" ]; then
-    echo ""
-    echo -e "  ${YELLOW}[--]${NC} 以下文件不以 .conf 结尾，systemd-sysctl 不会加载（仅占位，可自行清理）："
-    echo "$junk" | sed 's/^/         /'
-    echo "         清理: mkdir -p /root/sysctl-backup && mv /etc/sysctl.d/*.disabled.* /etc/sysctl.d/*.bak /root/sysctl-backup/"
-  fi
-
-  echo ""
-  echo -e "${CYAN}实际生效值（以内核为准，与文件内容无关）${NC}"
-  local k
-  for k in net.core.somaxconn net.core.netdev_max_backlog net.ipv4.tcp_max_syn_backlog \
-           net.core.rmem_max net.ipv4.tcp_congestion_control net.core.default_qdisc; do
-    printf '    %-36s %s\n' "$k" "$(sysctl -n "$k" 2>/dev/null || echo n/a)"
-  done
-  echo ""
+  load_unified_tuning && unified_conflict_check
 }
 
 # UDP 端口段劫持与冲突检测
