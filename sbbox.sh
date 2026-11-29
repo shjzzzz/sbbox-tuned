@@ -44,11 +44,34 @@ SUB_DIR="$SB_HOME/websub"
 CERT_DIR="$SB_HOME/cert"
 SYSCTL_CONF="/etc/sysctl.d/99-unified-tuning.conf"
 LIMITS_CONF="/etc/security/limits.d/99-unified-tuning.conf"
-UNIFIED_TUNING_LIB="/usr/local/lib/unified-tuning.sh"
+UNIFIED_TUNING_LIB="${UNIFIED_TUNING_LIB:-/usr/local/lib/unified-tuning.sh}"
+UNIFIED_TUNING_URL="${UNIFIED_TUNING_URL:-https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/lib/unified-tuning.sh}"
+# 统一调优库缺失时自动下载。先落到同目录临时文件，校验通过才原子替换，
+# 校验不过（空文件 / 不是 bash / 缺标志变量 / 语法错误）绝不安装。
+fetch_unified_tuning() {
+  local tmp dir
+  command -v curl >/dev/null 2>&1 || { echo "缺少 curl，无法下载统一调优库" >&2; return 1; }
+  dir="$(dirname "$UNIFIED_TUNING_LIB")"
+  mkdir -p "$dir" 2>/dev/null || return 1
+  tmp="$(mktemp "${UNIFIED_TUNING_LIB}.XXXXXX")" || return 1
+  if curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o "$tmp" "$UNIFIED_TUNING_URL" \
+     && [ -s "$tmp" ] \
+     && head -n1 "$tmp" | grep -q '^#!/usr/bin/env bash' \
+     && grep -q '^UNIFIED_SYSCTL_CONF=' "$tmp" \
+     && bash -n "$tmp" 2>/dev/null; then
+    chmod 644 "$tmp" && mv -f "$tmp" "$UNIFIED_TUNING_LIB"
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
 load_unified_tuning() {
   if [ ! -r "$UNIFIED_TUNING_LIB" ]; then
-    echo "未找到统一调优库: ${UNIFIED_TUNING_LIB}" >&2
-    return 1
+    echo "未找到统一调优库，正在下载: ${UNIFIED_TUNING_URL}" >&2
+    if ! fetch_unified_tuning; then
+      echo "统一调优库下载失败，请手动下载到 ${UNIFIED_TUNING_LIB}" >&2
+      return 1
+    fi
   fi
   # shellcheck source=/usr/local/lib/unified-tuning.sh
   . "$UNIFIED_TUNING_LIB"
