@@ -12,9 +12,9 @@ description: >-
 
 ## 1. Live Diagnostics First
 Before changing any parameter, collect runtime evidence:
-1. Services & ports: `systemctl is-active xray xray-reality sbbox sbbox-sub nginx unified-nic` and `ss -tulnp`.
+1. Services & ports: `systemctl is-active xray sbbox sbbox-sub nginx unified-nic` and `ss -tulnp`.
 2. Error logs:
-   - `journalctl -u xray -u xray-reality -u sbbox -u nginx --no-pager -n 40`
+   - `journalctl -u xray -u sbbox -u nginx --no-pager -n 40`
    - `tail -n 30 /root/sbbox/sb.log /usr/local/nginx/logs/error.log`
 3. Kernel & NIC counters: `ip route show default`, `tc -s qdisc show`, `ip -s link`, `netstat -s` (check TCP receive-queue prunes, UDP receive buffer errors, SYN retransmits, and `nf_conntrack_udp_timeout*`).
 4. Uncached DNS latency from host: test `1.1.1.1`, `1.0.0.1`, `9.9.9.10` with random subdomains via `dig +tries=1 +time=2`.
@@ -35,7 +35,7 @@ Before changing any parameter, collect runtime evidence:
 - **Hysteria2 masquerade**: Point to dedicated loopback HTTP `http://127.0.0.1:8004` served by Nginx (avoids `tls: unrecognized name` against `127.0.0.1:8003` `ssl_reject_handshake on` and removes local double-TLS overhead).
 - **Nginx ↔ Xray XHTTP keepalive**: Keep `upstream xray_xhttp` / `xray_xhttp_sr` at `keepalive_timeout 240s; keepalive_time 10m;` (shorter than Xray `scStreamUpServerSecs: 300-600` to prevent HTTP/2 `error 5`).
 - **IPv4-only sniffing**: Keep `sniffing.routeOnly: false` on all proxy inbounds so `freedom` (`domainStrategy: "UseIPv4"`, `tcpFastOpen: true`, `tcpNoDelay: true`, keepalive `60/10`) resolves reachable IPv4 addresses.
-- **Xray split core**: Always run `/usr/local/sbin/xh-split-config` and validate BOTH `/run/xray-split/main.json` (`xray run -test`) and `/run/xray-split/reality.json` (`xray-legacy run -test`) before restarting. Keep `GOMEMLIMIT=4096MiB` and `GODEBUG=netdns=go,madvdontneed=1` on `xray-reality.service`.
+- **Single Xray core (since 2026-12-02)**: REALITY runs on the latest `xray` with strict defaults (no `minClientVer`, no `xray-legacy` / `xray-reality.service` split; `FEATURE_REALITY_LEGACY` defaults to `false`). All live clients verified connecting. Validate with `xray run -test -config /usr/local/etc/xray/config.json` before restarting. Keep `GOMEMLIMIT=4096MiB` and `GODEBUG=netdns=go,madvdontneed=1` on `xray.service`. Re-enable the split only if a legacy client population reappears (`FEATURE_REALITY_LEGACY=true`).
 
 ### sbbox sing-box (Server + Subscriptions)
 - **DNS**: Keep `local (prefer_go: true)` (inherits `/etc/resolv.conf` multi-resolver failover), `optimistic: true`, `timeout: "3s"`, `cache_capacity: 8192`.
