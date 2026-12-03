@@ -26,3 +26,7 @@
   1. **PLPMTUD 主动探测**：全量开启 `net.ipv4.tcp_mtu_probing = 1`（RFC 4821），遇到黑洞连续重传时内核主动向下试探 MSS，防止大包死锁；
   2. **发送缓冲收敛**：`tcp_notsent_lowat` 收敛至 **128KB (131072)**，既满足千兆 BDP 管道吞吐，又杜绝发送端缓冲膨胀，平滑流媒体 Pacing；
   3. **AnyTLS ALPN 收敛**：AnyTLS 移除 `http/1.1` 仅保留 `h2`，杜绝 HTTP/1.1 明文字面量特征暴露。
+
+## 与 xray-tuned 分工：Hysteria2 不重复 (2026-12-03)
+- sbbox 负责带 salamander 混淆的 Hysteria2（`hy2-in`，同一台机上实测为 UDP 14504）；xray-tuned 默认只保留不混淆的 `Hysteria2-H3-Direct`，混淆节点默认关闭（见 xray-tuned lessons #11）。
+- 同机两套脚本时，不要在 Xray 侧再开 `hy2 obfs`，避免重复暴露 UDP 端口。
