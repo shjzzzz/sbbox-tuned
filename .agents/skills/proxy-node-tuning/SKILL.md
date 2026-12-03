@@ -28,6 +28,9 @@ Before changing any parameter, collect runtime evidence:
   - `large` tier (`>=16GB` RAM): `rmem_default`/`wmem_default = 4194304`, `tcp_rmem`/`tcp_wmem = 4096 524288 67108864`, `udp_rmem_min`/`udp_wmem_min = 131072`, `optmem_max = 524288`.
   - `medium` tier (`>=4GB` RAM): `rmem_default`/`wmem_default = 2097152`, `udp_rmem_min`/`udp_wmem_min = 131072`, `optmem_max = 262144`.
 - **Handshake & route**: `tcp_syn_retries = 4`, `tcp_synack_retries = 3`, `tcp_mtu_probing = 1`, `tcp_fastopen = 3`; default route `initcwnd 20 initrwnd 32`, MTU `1500` + `TCPMSS --clamp-mss-to-pmtu`.
+- **Service drop-ins (`10-unified-tuning.conf`)**: `Wants=/After=network-online.target` on all proxy units. `GOMEMLIMIT` is per process, not a shared budget: proxy cores get `min(30% RAM, 4096MiB)` (35% under 2 GB), aux `sb` gets `min(15%, 2048MiB)`, nginx gets none. Never go back to 75% per core (two cores on a 24 GB host summed to ~35 GB, i.e. no limit at all).
+- **SSH**: password login is intentionally kept on these hosts; do not switch to key-only. Brute-force protection comes from `/etc/fail2ban/jail.d/99-unified-tuning.local` (sshd `maxretry 3`, `findtime 1h`, `bantime 24h`, increment ×2 up to `4w`), written only when fail2ban is installed and removed by `tuning off`.
+- **Hysteria2 UDP redirects**: `UDP 443 → HY2_H3_PORT` and `UDP 8446 → HY2_PORT` exist only while `FEATURE_HY2`+`FEATURE_HY2_H3` / `FEATURE_HY2_OBFS` are `true`; the NIC boot script deletes them otherwise. After `xh hy2 off`, verify with `iptables-save -t nat | grep REDIRECT`.
 - **`/etc/resolv.conf`**: `1.1.1.1`, `1.0.0.1`, `9.9.9.10` with `options edns0 timeout:1 attempts:2`. Check `lsattr` before editing and restore `chattr +i` if present.
 
 ### Xray & Nginx

@@ -16,6 +16,7 @@ UNIFIED_SYSTEMD_GLOBAL="/etc/systemd/system.conf.d/10-unified-tuning.conf"
 UNIFIED_JOURNALD_CONF="/etc/systemd/journald.conf.d/99-unified-tuning.conf"
 UNIFIED_SSHD_CONF="/etc/ssh/sshd_config.d/99-unified-tuning.conf"
 UNIFIED_CONNTRACK_MOD="/etc/modules-load.d/unified-conntrack.conf"
+UNIFIED_F2B_CONF="/etc/fail2ban/jail.d/99-unified-tuning.local"
 
 # 同步覆盖调用方变量，确保 xh 与 sbbox 的状态/诊断/冲突检测统一指向同一文件
 SYSCTL_CONF="$UNIFIED_SYSCTL_CONF"
@@ -500,6 +501,29 @@ EOF
       warn "sshd -t 校验未通过，已跳过 SSH drop-in"
     fi
   fi
+
+  # 5. SSH 防爆破（仅在已安装 fail2ban 时；不改认证方式，密码登录照常可用）
+  #    默认 5 次/10 分钟、封 1 小时的门槛对持续字典爆破太松：3 次/1 小时即封 24 小时，
+  #    再犯按 2 倍递增，上限 4 周。误封自己可执行 fail2ban-client unban <IP>。
+  if command -v fail2ban-client >/dev/null 2>&1 && [[ -d /etc/fail2ban/jail.d ]]; then
+    cat > "$UNIFIED_F2B_CONF" <<'EOF'
+# 由统一调优 (xh tuning on / sbbox tune on) 生成，回滚时自动移除
+[sshd]
+maxretry = 3
+findtime = 1h
+bantime  = 24h
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 4w
+EOF
+    if fail2ban-client -t >/dev/null 2>&1; then
+      fail2ban-client reload >/dev/null 2>&1 || true
+      info "已收紧 fail2ban sshd 规则 → ${UNIFIED_F2B_CONF} (3 次/1h 封 24h，递增上限 4 周)"
+    else
+      rm -f "$UNIFIED_F2B_CONF"
+      warn "fail2ban 配置校验未通过，已跳过 sshd 收紧"
+    fi
+  fi
 }
 
 unified_install_service_dropins() {
@@ -508,15 +532,21 @@ unified_install_service_dropins() {
   [[ "$svc_type" == "systemd" ]] || return 0
 
   local dropin="10-unified-tuning.conf"
-  local gomem_proxy="" gomem_aux=""
+  # GOMEMLIMIT 是每个进程各自的软上限，不是全机共享额度：xray、sbbox、hysteria-server 往往同时在跑，
+  # 旧算法给每个都写 75% 内存，合计远超物理内存，等于没设（24G 机器上两个核心各 17984MiB）。
+  # 改为每个代理核心 30%（小内存机 35%）并封顶 4096MiB，辅助进程 15% 封顶 2048MiB；
+  # 正常运行时每个核心只占几十 MB，这个值只在连接泄漏等异常膨胀时让 GC 提早介入、避开 OOM。
+  local gomem_proxy="" gomem_aux="" _gp _ga
   if [[ "$mem_mb" -gt 0 ]]; then
     if [[ "$mem_mb" -lt 2048 ]]; then
-      gomem_proxy="Environment=\"GOMEMLIMIT=$((mem_mb * 60 / 100))MiB\""
-      gomem_aux="Environment=\"GOMEMLIMIT=$((mem_mb * 40 / 100))MiB\""
+      _gp=$((mem_mb * 35 / 100)); _ga=$((mem_mb * 20 / 100))
     else
-      gomem_proxy="Environment=\"GOMEMLIMIT=$((mem_mb * 75 / 100))MiB\""
-      gomem_aux="Environment=\"GOMEMLIMIT=$((mem_mb * 25 / 100))MiB\""
+      _gp=$((mem_mb * 30 / 100)); _ga=$((mem_mb * 15 / 100))
     fi
+    [[ "$_gp" -gt 4096 ]] && _gp=4096
+    [[ "$_ga" -gt 2048 ]] && _ga=2048
+    gomem_proxy="Environment=\"GOMEMLIMIT=${_gp}MiB\""
+    gomem_aux="Environment=\"GOMEMLIMIT=${_ga}MiB\""
   fi
 
   local units=(xray nginx hysteria-server sing-box sbbox sb)
@@ -527,6 +557,8 @@ unified_install_service_dropins() {
       install -d -m 755 "$dir" 2>/dev/null || continue
       extra_env='Environment="GODEBUG=madvdontneed=1"'
       gomem_line="$gomem_proxy"
+      # nginx 不是 Go 程序，GOMEMLIMIT/GOGC 对它无意义，不写
+      [[ "$unit" == "nginx" ]] && gomem_line=""
       if [[ "$unit" == "sbbox" ]]; then
         extra_env='Environment="GODEBUG=netdns=go,madvdontneed=1"'
       elif [[ "$unit" == "sb" ]]; then
@@ -537,6 +569,9 @@ unified_install_service_dropins() {
 # 不触碰用户自定义的 override.conf。
 [Unit]
 StartLimitIntervalSec=0
+# 等网络真正就绪再启动：只等 network.target 时开机地址常未配好，出站 DNS / ACME 会瞬间失败
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Restart=always
@@ -847,6 +882,10 @@ unified_tuning_off() {
   # 移除统一配置与旧遗留文件
   rm -f "$UNIFIED_SYSCTL_CONF" "$UNIFIED_LIMITS_CONF" "$UNIFIED_CONNTRACK_MOD" \
         "$UNIFIED_SYSTEMD_GLOBAL" "$UNIFIED_JOURNALD_CONF" "$UNIFIED_SSHD_CONF" 2>/dev/null || true
+  if [[ -f "$UNIFIED_F2B_CONF" ]]; then
+    rm -f "$UNIFIED_F2B_CONF"
+    command -v fail2ban-client >/dev/null 2>&1 && fail2ban-client reload >/dev/null 2>&1 || true
+  fi
   rmdir /etc/systemd/system.conf.d /etc/systemd/journald.conf.d 2>/dev/null || true
   rm -f "${SB_HOME:-/root/sbbox}/nic" "${SB_HOME:-/root/sbbox}/nic_tuned" 2>/dev/null || true
 
@@ -916,6 +955,7 @@ unified_tuning_show() {
   printf '  %-32s %s\n' "根分区挂载选项"     "$(mount | awk '$3=="/"{print $6}')"
   printf '  %-32s %s\n' "Journald 调优"      "$([[ -f "$UNIFIED_JOURNALD_CONF" ]] && echo "已启用 ($UNIFIED_JOURNALD_CONF)" || echo 未启用)"
   printf '  %-32s %s\n' "SSH 调优"           "$([[ -f "$UNIFIED_SSHD_CONF" ]] && echo "已启用 (UseDNS no)" || echo 未启用)"
+  printf '  %-32s %s\n' "SSH 防爆破 (fail2ban)" "$([[ -f "$UNIFIED_F2B_CONF" ]] && echo "已启用 (3 次/1h → 封 24h，递增上限 4 周)" || echo 未启用)"
   printf '  %-32s %s\n' "DNS 选项"           "$(grep -E '^[[:space:]]*options' /etc/resolv.conf 2>/dev/null || echo 默认)"
 
   if [[ -f "$UNIFIED_SYSCTL_CONF" ]]; then
