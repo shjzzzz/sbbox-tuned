@@ -2302,10 +2302,11 @@ EOF
   # 必须先 resolve 再判私有地址：ip_is_private 只比对目标 IP，
   # 客户端若把目标写成域名（如 127.0.0.1.nip.io、指向 169.254.169.254 的域名），
   # 规则不匹配即被放行。resolve action 先把域名解析成 IP，拦截才真正生效。
-  local route_rules=""
+  local route_rules="            { \"action\": \"sniff\", \"timeout\": \"150ms\" },
+"
   case "$blkport" in
     0|no|off|false) : ;;
-    *) route_rules="            { \"action\": \"reject\", \"port\": [ 25, 135, 137, 138, 139, 445, 465, 587 ] },
+    *) route_rules="${route_rules}            { \"action\": \"reject\", \"port\": [ 25, 135, 137, 138, 139, 445, 465, 587 ] },
 " ;;
   esac
   route_rules="${route_rules}            { \"action\": \"reject\", \"protocol\": [ \"bittorrent\" ] },
@@ -2573,7 +2574,7 @@ gen_client() {
   if [ -n "$reap" ]; then
     local rea_add="${server_ip:-$add}"
     [[ "$rea_add" == *:* && "$rea_add" != \[*\] ]] && rea_add="[$rea_add]"
-    rea_link="vless://$uuid@$rea_add:$port_rea?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$reality_sni&fp=chrome&pbk=$reality_pub&sid=$reality_sid&type=tcp&headerType=none&packetEncoding=xudp&alpn=h2#VLESS-Reality"
+    rea_link="vless://$uuid@$rea_add:$port_rea?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$reality_sni&fp=chrome&pbk=$reality_pub&sid=$reality_sid&type=tcp&headerType=none&packetEncoding=xudp&alpn=h2&tfo=1#VLESS-Reality"
     echo "$rea_link" >> "$SB_LINK"
     echo "💣【 (可选) VLESS-Reality (兼容性节点) 】节点信息如下："
     echo "$rea_link"; echo

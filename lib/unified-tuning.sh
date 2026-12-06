@@ -563,12 +563,18 @@ unified_install_service_dropins() {
       install -d -m 755 "$dir" 2>/dev/null || continue
       extra_env='Environment="GODEBUG=madvdontneed=1"'
       gomem_line="$gomem_proxy"
-      # nginx 不是 Go 程序，GOMEMLIMIT/GOGC 对它无意义，不写
-      [[ "$unit" == "nginx" ]] && gomem_line=""
-      if [[ "$unit" == "sbbox" ]]; then
+      local go_block="" pre_block=""
+      if [[ "$unit" == "xray" || "$unit" == "sbbox" ]]; then
         extra_env='Environment="GODEBUG=netdns=go,madvdontneed=1"'
       elif [[ "$unit" == "sb" ]]; then
         gomem_line="$gomem_aux"
+      fi
+      if [[ "$unit" == "xray" ]]; then
+        pre_block=$'ExecStartPre=-/bin/rm -f /run/xray/xhttp.sock /run/xray/xhttp-sr.sock\n'
+      fi
+      # nginx 不是 Go 程序，GOMEMLIMIT / GOGC / GOMAXPROCS / GODEBUG 对它无意义，不写
+      if [[ "$unit" != "nginx" ]]; then
+        go_block=$(printf 'Environment="GOGC=200"\nEnvironment="GOMAXPROCS=%s"\n%s\n%s' "$cpu_cores" "$extra_env" "$gomem_line")
       fi
       cat > "${dir}/${dropin}" <<DROPINEOF || warn "写入 ${unit} drop-in 失败"
 # 由统一调优 (xh tuning on / sbbox tune on) 生成，回滚时自动移除。
@@ -580,16 +586,14 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-Restart=always
+${pre_block}Restart=always
 RestartSec=2
 LimitNOFILE=1048576
 LimitNPROC=infinity
 LimitMEMLOCK=infinity
+OOMScoreAdjust=-500
 Nice=-10
-Environment="GOGC=200"
-Environment="GOMAXPROCS=${cpu_cores}"
-${extra_env}
-${gomem_line}
+${go_block}
 DROPINEOF
       applied_units+=("$unit")
     fi
