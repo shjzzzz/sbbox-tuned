@@ -30,3 +30,8 @@
 ## 与 xray-tuned 分工：Hysteria2 不重复 (2026-12-03)
 - sbbox 负责带 salamander 混淆的 Hysteria2（`hy2-in`，同一台机上实测为 UDP 14504）；xray-tuned 默认只保留不混淆的 `Hysteria2-H3-Direct`，混淆节点默认关闭（见 xray-tuned lessons #11）。
 - 同机两套脚本时，不要在 Xray 侧再开 `hy2 obfs`，避免重复暴露 UDP 端口。
+
+## 5. 订阅协议转换与单节点客户端参数对齐红线 (2026-12-06)
+- **Shadowrocket 双 Naive 映射**：`sub_server.py` 与 `sbbox.sh` 内联订阅服务必须将 `naive+quic://` 映射为 `http3://`、`naive+https://` 映射为 `http2://`，**严禁**将 `naive+https://` 误转为 `http3://`，否则 UDP 被封/限速场景下 `Naive-H2` 兜底失效。
+- **双 Naive 默认分立输出**：`nodes.txt` 与 `sbox_client.json` 默认同时输出 `Naive-H3`（QUIC+BBR）与 `Naive-H2`（纯 TCP H2 + `tcp_fast_open: false` + UoT v2），形成互补容灾。
+- **服务端按内存分档窗口 & 客户端细节**：`hy2-in` 在 `>=4GB` 机型默认使用 `64MB/128MB` 接收窗口（小内存保持 `32MB/64MB` 防 OOM）；`clmi.yaml` 中 Hysteria2 与 TUIC 启用 `fast-open: true`、Hysteria2 对齐 `64MB/128MB`、`AUTO` 组启用 `tolerance: 50` + `lazy: true`、`log-level: warning`；`sbox_client.json` 中 `VLESS-Reality` 补齐 `tcp_keep_alive` / `bind_address_no_port` / `udp_fragment`，全局 `sniff` 超时 `150ms`、`dns.timeout` `3s`。

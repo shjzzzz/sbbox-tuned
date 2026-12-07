@@ -2107,6 +2107,12 @@ MASQEOF
     # /etc/hysteria/sbbox.yaml 都要用），但入站不落进 sb.json——
     # 端口已被 hysteria 进程占着，写进去 sing-box 会直接 FATAL。
     if [ "$HY2_EXTERNAL_MODE" != 1 ]; then
+    local _hy_mem_mb hy_stream_win="32MB" hy_conn_win="64MB"
+    _hy_mem_mb=$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
+    if [ "${_hy_mem_mb:-0}" -ge 4096 ]; then
+      hy_stream_win="64MB"
+      hy_conn_win="128MB"
+    fi
     cat >> "$SB_CONF" <<EOF
         {
             "type": "hysteria2",
@@ -2117,8 +2123,8 @@ MASQEOF
             "udp_timeout": "300s",
             "idle_timeout": "60s",
             "keep_alive_period": "10s",
-            "stream_receive_window": "32MB",
-            "connection_receive_window": "64MB",
+            "stream_receive_window": "$hy_stream_win",
+            "connection_receive_window": "$hy_conn_win",
             "users": [
                 { "password": "$pw_hy" }
             ],
@@ -2547,12 +2553,15 @@ gen_client() {
     [ "$CERT_OK" != 1 ] && [ -n "$_sha" ] && nv_pin="&pinSHA256=$_sha"
     local nv_uot="&uot=1&udp-over-tcp=true&udp_over_tcp=1"
 
-    # 服务端 naive-in 同时支持 h3 与 h2，合并输出单条兼容链接 #Naiveproxy
-    nv_link="naive+quic://$(rawurlencode "$nv_user"):$(rawurlencode "$nv_pw")@$add:$port_nv?quic=1&congestion_control=bbr&security=tls&sni=$sni&insecure=0&allowInsecure=0&padding=1$nv_uot$nv_pcs$nv_pin#Naiveproxy"
+    # 双 Naive 严格分立：Naive-H3（纯 QUIC+BBR）与 Naive-H2（纯 TCP H2，UDP 被封/限速时兜底）
+    nv_h3_link="naive+quic://$(rawurlencode "$nv_user"):$(rawurlencode "$nv_pw")@$add:$port_nv?quic=1&congestion_control=bbr&security=tls&sni=$sni&insecure=0&allowInsecure=0&padding=1$nv_uot$nv_pcs$nv_pin#Naive-H3"
+    nv_h2_link="naive+https://$(rawurlencode "$nv_user"):$(rawurlencode "$nv_pw")@$add:$port_nv?security=tls&sni=$sni&insecure=0&allowInsecure=0&padding=1$nv_uot$nv_pcs$nv_pin#Naive-H2"
 
-    echo "$nv_link" >> "$SB_LINK"
-    echo "💣【 🥉 Naiveproxy (流量形态特殊需求) 】节点信息如下："
-    echo "$nv_link"; echo
+    echo "$nv_h3_link" >> "$SB_LINK"
+    echo "$nv_h2_link" >> "$SB_LINK"
+    echo "💣【 🥉 Naiveproxy (H3 QUIC + H2 TCP 双模分立) 】节点信息如下："
+    echo "$nv_h3_link"
+    echo "$nv_h2_link"; echo
   fi
 
   # 4. 4 TUIC (Hysteria2 的 QUIC 备选)
@@ -2975,9 +2984,9 @@ class SubHandler(BaseHTTPRequestHandler):
         if is_sr:
             if "noanytls=1" in q_lower:
                 selected_links = [l for l in selected_links if not l.startswith("anytls://")]
-            # 两条 Naive 默认都开 QUIC：小火箭没有 quic=1 开关，只能靠 http3:// 前缀走 QUIC，所以 naive+https:// 也转成 http3://
+            # 双 Naive 严格分立：naive+quic:// -> http3://（QUIC），naive+https:// -> http2://（纯 TCP H2 兜底）
             selected_links = [("http3://" + l[len("naive+quic://"):]) if l.startswith("naive+quic://")
-                              else ("http3://" + l[len("naive+https://"):]) if l.startswith("naive+https://")
+                              else ("http2://" + l[len("naive+https://"):]) if l.startswith("naive+https://")
                               else l for l in selected_links]
 
         if not selected_links:
@@ -3360,7 +3369,7 @@ gen_client_sbox() {
   if [ -n "$nvp" ] && [ "$CERT_OK" = 1 ]; then
     ob+=('{
         "type": "naive",
-        "tag": "Naiveproxy",
+        "tag": "Naive-H3",
         "server": "'"$add"'",
         "server_port": '"$port_nv"',
         "username": "'"$nv_user"'",
@@ -3375,7 +3384,24 @@ gen_client_sbox() {
         "udp_fragment": true,
         "tls": { "enabled": true, "insecure": false, "server_name": "'"$sni"'" }
     }')
-    tags+=("Naiveproxy")
+    ob+=('{
+        "type": "naive",
+        "tag": "Naive-H2",
+        "server": "'"$add"'",
+        "server_port": '"$port_nv"',
+        "username": "'"$nv_user"'",
+        "password": "'"$nv_pw"'",
+        "insecure_concurrency": 1,
+        "quic": false,
+        "udp_over_tcp": { "enabled": true, "version": 2 },
+        "tcp_fast_open": false,
+        "tcp_keep_alive": "30s",
+        "tcp_keep_alive_interval": "5s",
+        "bind_address_no_port": true,
+        "udp_fragment": true,
+        "tls": { "enabled": true, "insecure": false, "server_name": "'"$sni"'" }
+    }')
+    tags+=("Naive-H3" "Naive-H2")
   fi
 
   # 5. TUIC (Hysteria2 的 QUIC 备选)
@@ -3422,6 +3448,10 @@ gen_client_sbox() {
         "flow": "xtls-rprx-vision",
         "packet_encoding": "xudp",
         "tcp_fast_open": true,
+        "tcp_keep_alive": "30s",
+        "tcp_keep_alive_interval": "5s",
+        "bind_address_no_port": true,
+        "udp_fragment": true,
         "tls": {
             "enabled": true,
             "server_name": "'"$reality_sni"'",
@@ -3545,7 +3575,7 @@ gen_client_sbox() {
         "strategy": "prefer_ipv4",
         "final": "local",
         "optimistic": true,
-        "timeout": "5s",
+        "timeout": "3s",
         "cache_capacity": 4096
     },
     "http_clients": [
@@ -3590,7 +3620,7 @@ $sel,
         "rules": [
             {
                 "action": "sniff",
-                "timeout": "300ms"
+                "timeout": "150ms"
             },
             { "protocol": "dns", "action": "hijack-dns" },
             { "ip_is_private": true, "outbound": "direct" },
@@ -3656,10 +3686,11 @@ gen_client_clash() {
     alpn: [h3]$hyobfs_yaml$hy_ports_yaml
     sni: $sni
     skip-cert-verify: $msins
+    fast-open: true
     initial-stream-receive-window: 8388608
-    max-stream-receive-window: 33554432
+    max-stream-receive-window: 67108864
     initial-connection-receive-window: 16777216
-    max-connection-receive-window: 67108864"
+    max-connection-receive-window: 134217728"
     groups="$groups
       - SB-Hysteria2-BBR"
   fi
@@ -3709,7 +3740,8 @@ gen_client_clash() {
     udp-relay-mode: native
     congestion-controller: bbr
     sni: $sni
-    skip-cert-verify: $msins"
+    skip-cert-verify: $msins
+    fast-open: true"
 
     groups="$groups
       - TUIC"
@@ -3749,7 +3781,7 @@ gen_client_clash() {
 port: 7890
 allow-lan: true
 mode: rule
-log-level: info
+log-level: warning
 unified-delay: true
 tcp-concurrent: true
 geodata-mode: false
@@ -3775,6 +3807,8 @@ proxy-groups:
     type: url-test
     url: http://www.gstatic.com/generate_204
     interval: 300
+    tolerance: 50
+    lazy: true
     proxies:$groups
   - name: PROXY
     type: select

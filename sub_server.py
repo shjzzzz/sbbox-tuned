@@ -201,7 +201,7 @@ def _render_b64_sub(source_path: str, is_b64_source: bool, is_nowhere: bool, is_
             links = [l for l in links if not l.startswith("anytls://")]
         links = [
             ("http3://" + l[len("naive+quic://"):]) if l.startswith("naive+quic://")
-            else ("http3://" + l[len("naive+https://"):]) if l.startswith("naive+https://")
+            else ("http2://" + l[len("naive+https://"):]) if l.startswith("naive+https://")
             else l
             for l in links
         ]
