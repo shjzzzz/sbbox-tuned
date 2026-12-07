@@ -9,14 +9,14 @@
 
 ## ⚡ Quick Start
 
-### 1. Default Recommended Setup (4 Main Protocols + Auto SSL)
+### 1. Default Recommended Setup (4 Protocols / 5 Client Nodes: `SB-Hysteria2-BBR`, `Naive-H3` + `Naive-H2`, `TUIC`, `VLESS-Reality`)
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=your-domain.com
 ```
 
-### 2. Full Protocols (Including Reality and Nowhere)
+### 2. Extended Protocols (Optionally Enable AnyTLS / Snell v6)
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) reap=1 alns=1 ym=your-domain.com
+bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 reap=1 anyp=1 snellp=1 alns=1 ym=your-domain.com
 ```
 
 ---

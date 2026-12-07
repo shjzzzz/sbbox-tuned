@@ -78,7 +78,7 @@ load_unified_tuning() {
 }
 SB_SERVICE="sbbox"
 SB_SEC_DIR="$SB_HOME/sec"
-SBBOX_VERSION="v2.8.00"
+SBBOX_VERSION="v2.8.08"
 SB_URL="https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh"
 # root 装到 /usr/local/bin（始终在 PATH 中）；非 root 退回 ~/bin
 if [ "$(id -u 2>/dev/null)" = "0" ] && [ -d /usr/local/bin ]; then
@@ -98,10 +98,10 @@ uuid="${uuid:-}"
 ym="${ym:-}"                                # acme 证书域名（启用 alns 时必需）
 alns="${alns:-}"                            # 申请 acme 证书：alns=1
 tup="${tup:-}" hyp="${hyp:-}" nvp="${nvp:-}"
-reap="${reap:-${vlp:-${rea:-}}}"            # 可选备用：VLESS-Reality TCP 节点（免域名免证书；按需传 reap=1 开启）
+reap="${reap:-${vlp:-${rea:-}}}"            # 默认主力之一：VLESS-Reality TCP 节点（免域名免证书；关闭传 reap=0）
 reap_sni="${reap_sni:-${reality_sni:-}}"    # Reality 伪装目标 SNI（默认 gateway.icloud.com）
 port_rea="${port_rea:-${port_vl:-}}"        # Reality 监听端口（默认随机 10000-29999 五位数低位）
-anyp="${anyp:-${any:-}}"                    # 默认四大主力之一：AnyTLS + TLS 节点（抗 TLS-in-TLS 特征与 0-RTT 极速会话池）
+anyp="${anyp:-${any:-}}"                    # 可选协议：AnyTLS + TLS 节点（按需传 anyp=1 或 sbbox proto anytls on 开启）
 port_any="${port_any:-}"                    # AnyTLS 监听端口（默认随机 10000-29999 五位数低位）
 snellp="${snellp:-${snell:-${snp:-}}}"      # Snell v6 协议节点（Surge / sing-box / Shadowrocket 原生支持，免证书）
 port_snell="${port_snell:-}"                # Snell v6 监听端口（默认随机 10000-29999 五位数低位）
@@ -117,7 +117,7 @@ hy_bbr_profile="${hy_bbr_profile:-aggressive}" # Hysteria2 BBR 策略（sing-box
 sblevel_env="${sblevel:-}"                   # 记下用户是否显式传了 sblevel：没传时 load_state 才用磁盘上保存的值
 sblevel="${sblevel:-error}"                 # 服务端日志级别：error（默认，只记真正的错误）/ off（完全不落盘）/ warn / info
 blkport="${blkport:-1}"                     # 阻断出站邮件/SMB 端口（防凭据外泄后被拿去发垃圾邮件），关闭用 blkport=0
-reatd="${reatd:-}"                       # Reality max_time_difference（默认不设；如 reatd=1m。客户端时间偏差超过它会连不上）
+reatd="${reatd:-1m}"                     # Reality max_time_difference（默认 1m 防重放；客户端时钟未同步可传 reatd=off 关闭）
 blockcn="${blockcn:-}"                   # 出站拒绝回国 IP（geoip-cn，默认关闭；安装期 blockcn=1 或 sbbox block cn on）
 blockads="${blockads:-}"                 # 出站拒绝广告域名（category-ads-all，默认关闭；安装期 blockads=1 或 sbbox block ads on）
 hyup="${hyup:-}"                            # Hysteria2 上行 Mbps（与 hydown 同时设置才启用 Brutal CC）
@@ -243,10 +243,10 @@ v4v6() {
 showmode() {
   echo "==========================================================="
   echo "sbbox $SBBOX_VERSION — Sing-box-Only 协议安全加固代理脚本"
-  echo "支持协议（2026梯队）：Hysteria2 / Naiveproxy / Tuic / AnyTLS / Snell v6（可选：VLESS-Reality）"
-  echo "默认四大主力（Hysteria2/Naive/TUIC/AnyTLS）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=你的域名"
-  echo "指定协议（三大主力）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 alns=1 ym=你的域名"
-  echo "全协议（含 Reality/Snell）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) reap=1 snellp=1 alns=1 ym=你的域名"
+  echo "支持协议（2026梯队）：Hysteria2 / Naiveproxy(H3+H2) / Tuic / VLESS-Reality（可选：AnyTLS / Snell v6）"
+  echo "默认四大主力（Hysteria2/Naive-H3+H2/TUIC/VLESS-Reality）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=你的域名"
+  echo "指定协议（三大 QUIC 主力）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 alns=1 ym=你的域名"
+  echo "扩展协议（加开 AnyTLS/Snell）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 reap=1 anyp=1 snellp=1 alns=1 ym=你的域名"
   echo "管理菜单：sbbox（终端中直接输入）【或】 sbbox menu"
   echo "云端放行端口清单：sbbox ports（连不上但本机自检正常时，先核对云厂商安全组）"
   echo "协议开关：sbbox proto show | sbbox proto snell on|off（支持 hy2/naive/tuic/anytls/reality/snell）"
@@ -1934,8 +1934,8 @@ EOF
   # VLESS-Reality (TCP + Vision)
   # v2.7.44：Reality 入站只开 tcp_fast_open，不开 tcp_multi_path——监听 MPTCP 对普通 TCP 客户端没有收益，
   # 且 v2.7.15 记录过 MPTCP + TFO 同时协商成功时建连超时的组合；对比测速结果见 README v2.7.44。
-  # max_time_difference（防重放，XTLS/REALITY README 可选项）默认不设：客户端系统时间偏差超过它会连不上。
-  # 需要时安装期加 reatd=1m（时长，如 30s / 1m / 5m）。
+  # max_time_difference（防重放，默认 1m；传 reatd=off/0/none 可关闭）
+  case "${reatd:-}" in 0|off|no|false|none|NONE) reatd="" ;; esac
   local reality_td_json=""
   [ -n "${reatd:-}" ] && reality_td_json=",
                     \"max_time_difference\": \"$reatd\""
@@ -6429,7 +6429,7 @@ main() {
     0|no|off|false|NO|OFF|FALSE) reap=""; reap_off=1 ;;
     1|yes|on|true|YES|ON|TRUE) reap=1 ;;
     "")
-      # 默认精简四大核心主力梯队（Hysteria2 / AnyTLS / Naive / TUIC），reap 默认不开启，需显式传 reap=1
+      # 默认四大核心主力梯队（Hysteria2 / Naive-H3+H2 / TUIC / VLESS-Reality），若未指定协议将在下方自动启用
       reap=""
       ;;
   esac
@@ -6440,16 +6440,17 @@ main() {
     "") snellp="" ;;
   esac
 
-  # 未指定任何协议：默认装四大主力（Hysteria2 / Naiveproxy / TUIC / AnyTLS）；
-  # VLESS-Reality / Snell v6 等备用协议装好后用 sbbox proto snell on 开启。Naiveproxy 与 AnyTLS 必须有真实证书，没给域名就跳过它们。
-  if [ -z "$tup" ] && [ -z "$hyp" ] && [ -z "$nvp" ] && [ -z "$reap" ] && [ -z "$anyp" ] && [ -z "$snellp" ] && [ -z "$stlp" ] && [ -z "$reap_off" ]; then
+  # 未指定任何协议：默认装当前实机 4 协议 5 节点主力集（Hysteria2 / Naive-H3 + Naive-H2 / TUIC / VLESS-Reality）；
+  # AnyTLS / Snell v6 等备用协议装好后用 sbbox proto anytls|snell on 开启。Naiveproxy 必须有真实证书，没给域名就跳过。
+  if [ -z "$tup" ] && [ -z "$hyp" ] && [ -z "$nvp" ] && [ -z "$reap" ] && [ -z "$anyp" ] && [ -z "$snellp" ] && [ -z "$stlp" ]; then
     hyp=1 tup=1
+    [ -z "$reap_off" ] && reap=1
     if [ -n "$alns" ] || [ -n "$ym" ]; then
-      nvp=1 anyp=1
+      nvp=1
     else
-      warn "未指定 ym=域名 / alns=1：默认协议集里的 Naiveproxy 与 AnyTLS 需要真实证书，本次先跳过（之后补证书可用 sbbox proto naive on 或 sbbox proto anytls on）"
+      warn "未指定 ym=域名 / alns=1：默认协议集里的 Naiveproxy 需要真实证书，本次先跳过（之后补证书可用 sbbox proto naive on）"
     fi
-    info "未指定协议，使用默认协议集：Hysteria2 / TUIC$([ -n "$nvp" ] && echo ' / Naiveproxy / AnyTLS')"
+    info "未指定协议，使用默认协议集：Hysteria2 / TUIC$([ -n "$nvp" ] && echo ' / Naive-H3 + Naive-H2')$([ -n "$reap" ] && echo ' / VLESS-Reality')"
   fi
 
   if [ -z "$tup" ] && [ -z "$hyp" ] && [ -z "$nvp" ] && [ -z "$reap" ] && [ -z "$anyp" ] && [ -z "$snellp" ] && [ -z "$stlp" ]; then

@@ -54,14 +54,14 @@
 
 ## ⚡ 快速一键部署
 
-### 1. 默认推荐部署（四大主力协议 + 自动申请证书）
+### 1. 默认推荐部署（当前实机 4 协议 5 节点：`SB-Hysteria2-BBR` / `Naive-H3` + `Naive-H2` / `TUIC` / `VLESS-Reality`）
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=你的域名
 ```
 
-### 2. 全协议部署（含 Reality 与自研 Nowhere 协议）
+### 2. 扩展部署（按需额外开启 AnyTLS 或 Snell v6）
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) reap=1 alns=1 ym=你的域名
+bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 reap=1 anyp=1 snellp=1 alns=1 ym=你的域名
 ```
 
 ---
