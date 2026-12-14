@@ -3573,7 +3573,6 @@ gen_client_sbox() {
         "uuid": "'"$uuid_tu"'",
         "password": "'"$pw_tu"'",
         "congestion_control": "bbr",
-        "udp_over_stream": false,
         '"$tuic_udp"'
         "zero_rtt_handshake": true,
         "heartbeat": "10s",
