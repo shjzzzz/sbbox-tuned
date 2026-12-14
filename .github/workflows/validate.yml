@@ -212,8 +212,8 @@ jobs:
           # H2 出站的 tag 是 naive-h2（不是 naive）—— 早期确实叫 naive，改名后
           # 这条断言没跟着更新；又因本 job 长期卡在更早的步骤上从未执行到，
           # 这个陈旧断言一直没被发现。
-          jq -e '.outbounds[]|select(.tag=="naive-h2")|.udp_over_tcp==true' "$CLIENT" >/dev/null             || { echo "naive-h2 出站应开 udp_over_tcp"; exit 1; }
-          jq -e '.outbounds[]|select(.tag=="naive-h3")|.quic==true and .quic_congestion_control=="bbr" and .udp_over_tcp==true' "$CLIENT" >/dev/null             || { echo "naive H3 出站应 quic=true + cc=bbr + udp_over_tcp"; exit 1; }
+          jq -e '.outbounds[]|select(.tag=="Naive-H2" or .tag=="naive-h2")|.quic==false and (.udp_over_tcp==true or .udp_over_tcp.enabled==true)' "$CLIENT" >/dev/null || { echo "Naive-H2 出站应 quic=false 且开启 udp_over_tcp"; exit 1; }
+          jq -e '.outbounds[]|select(.tag=="Naive-H3" or .tag=="naive-h3")|.quic==true and .quic_congestion_control=="bbr" and (.udp_over_tcp==true or .udp_over_tcp.enabled==true)' "$CLIENT" >/dev/null || { echo "Naive-H3 出站应 quic=true + cc=bbr + udp_over_tcp"; exit 1; }
           echo "OK: naive H2/H3 出站 UDP-over-TCP 与拥塞控制均开启"
           # 分享链接要带 uot=1（v2rayN NaiveFmt 解析）和 congestion_control=bbr
           # v2.7.28 起 nodes.txt 中 Naive 仅保留 2 条（naive+quic:// 与 naive+https://）
