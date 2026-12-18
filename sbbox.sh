@@ -1897,15 +1897,17 @@ installsb() {
   # 返回的 CDN 边缘远近却决定之后每条连接的延迟。2026-09-30 本机 32 个常用域名 × 各 3 次：
   # 比最优边缘慢 3ms 以上的，8.8.8.8 有 10 个、1.1.1.1 有 5 个、9.9.9.10 只有 1 个
   # （Apple / iCloud / Microsoft 等 Akamai 系差 10~50ms）；未缓存解析 9.9.9.10 与 1.1.1.1 相当（2~9ms）。
-  # 默认自适应宿主机 DNS（local + prefer_go）：不使用 Cloudflare 1.1.1.1，直接沿用主机 /etc/resolv.conf，
-  # 并强制 prefer_go 以避免主机 127.0.0.53 非 systemd-resolved 时触发 org.freedesktop.resolve1 D-Bus 失败；
-  # tag 沿用 dns-secure 以兼容现有路由与 default_domain_resolver 引用。以上注释里的 9.9.9.10 对比数据仅为历史记录。
+  # 显式使用非 Cloudflare DNS（Quad9 DoH 149.112.112.10 + Google DoH 8.8.8.8 + Quad9 UDP 兜底），
+  # 彻底脱离 /etc/resolv.conf 中可能存在的 Cloudflare 1.1.1.1 / 1.0.0.1；tag 沿用 dns-secure。
   local dns_block
   if [ "$dns_optimistic" != "0" ]; then
     dns_block='    "dns": {
         "servers": [
-            { "type": "local", "tag": "dns-secure", "prefer_go": true }
+            { "type": "https", "tag": "dns-secure", "server": "149.112.112.10", "server_port": 443, "path": "/dns-query" },
+            { "type": "https", "tag": "dns-google", "server": "8.8.8.8", "server_port": 443, "path": "/dns-query" },
+            { "type": "udp", "tag": "dns-udp", "server": "149.112.112.10", "server_port": 53 }
         ],
+        "final": "dns-secure",
         "strategy": "'"$sb_strategy"'",
         "disable_cache": false,
         "optimistic": true,
@@ -1915,8 +1917,11 @@ installsb() {
   else
     dns_block='    "dns": {
         "servers": [
-            { "type": "local", "tag": "dns-secure", "prefer_go": true }
+            { "type": "https", "tag": "dns-secure", "server": "149.112.112.10", "server_port": 443, "path": "/dns-query" },
+            { "type": "https", "tag": "dns-google", "server": "8.8.8.8", "server_port": 443, "path": "/dns-query" },
+            { "type": "udp", "tag": "dns-udp", "server": "149.112.112.10", "server_port": 53 }
         ],
+        "final": "dns-secure",
         "strategy": "'"$sb_strategy"'",
         "disable_cache": false
     },'
@@ -2445,8 +2450,8 @@ _cert_spki_base64() {
 }
 
 gen_client() {
-  # add：有真实证书用域名（TLS 校验通过），否则用 IP
-  if [ "$CERT_OK" = 1 ] && [ -n "$ym" ]; then add="$ym"; else add="$server_ip"; fi
+  # add：直连 VPS IP（保留 sni=$ym 完成 TLS 证书校验），彻底不经过 Cloudflare 权威 DNS 且省 1 次冷启动 DNS RTT
+  add="${server_ip:-$ym}"
   # sni：有证书用证书域名，否则用伪装域名
   if [ "$CERT_OK" = 1 ] && [ -n "$ym" ]; then sni="$ym"; else sni="www.bing.com"; fi
   if [ "$CERT_OK" = 1 ]; then msins=false; jhins=0; else msins=true; jhins=1; fi

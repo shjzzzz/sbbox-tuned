@@ -35,3 +35,7 @@
 - **Shadowrocket 双 Naive 映射**：`sub_server.py` 与 `sbbox.sh` 内联订阅服务必须将 `naive+quic://` 映射为 `http3://`、`naive+https://` 映射为 `http2://`，**严禁**将 `naive+https://` 误转为 `http3://`，否则 UDP 被封/限速场景下 `Naive-H2` 兜底失效。
 - **双 Naive 默认分立输出**：`nodes.txt` 与 `sbox_client.json` 默认同时输出 `Naive-H3`（QUIC+BBR）与 `Naive-H2`（纯 TCP H2 + `tcp_fast_open: false` + UoT v2），形成互补容灾。
 - **服务端按内存分档窗口 & 客户端细节**：`hy2-in` 在 `>=4GB` 机型默认使用 `64MB/128MB` 接收窗口（小内存保持 `32MB/64MB` 防 OOM）；`clmi.yaml` 中 Hysteria2 与 TUIC 启用 `fast-open: true`、Hysteria2 对齐 `64MB/128MB`、`AUTO` 组启用 `tolerance: 50` + `lazy: true`、`log-level: warning`；`sbox_client.json` 中 `VLESS-Reality` 补齐 `tcp_keep_alive` / `bind_address_no_port` / `udp_fragment`，全局 `sniff` 超时 `150ms`、`dns.timeout` `3s`。
+
+## 6. sbbox 全链路去 Cloudflare 与去 Cloudflare DNS 规范 (2026-12-17)
+- **服务端 DNS 禁走 `local` 间接回落 `1.1.1.1`**：宿主机 `/etc/resolv.conf` 可能配置 Cloudflare DNS（`1.1.1.1`/`1.0.0.1`），`sb.json` 必须显式配置非 Cloudflare 解析器（Quad9 DoH `149.112.112.10` + Google DoH `8.8.8.8` + Quad9 UDP `149.112.112.10`）。
+- **客户端直连 VPS IP + 保留 SNI**：`nodes.txt`、`sbox_client.json`、`clmi.yaml` 默认直连 `server_ip` 并保留 `sni=$ym` 校验证书，避免客户端建连前查询 Cloudflare 权威 DNS 并省去 1 次冷启动 DNS RTT。
