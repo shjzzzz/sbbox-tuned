@@ -59,7 +59,13 @@
 bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=你的域名
 ```
 
-### 2. 扩展部署（按需额外开启 AnyTLS 或 Snell v6）
+### 2. 无域名免证书部署（3 节点：`SB-Hysteria2-BBR` / `TUIC` / `VLESS-Reality`，自动自签 + SHA-256 指纹固定）
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 tup=1 reap=1
+```
+> 全程免域名、免 ACME 证书、不经过 Cloudflare 与 Cloudflare DNS（默认 Quad9 DoH + Google DoH）；`Naive-H3`/`Naive-H2` 强制要求正规 CA 证书，无域名时自动跳过，后续补域名可执行 `sbbox proto naive on` 开启。如需同时启用 `Snell v6`，追加 `snellp=1`；仅需极简纯 TCP 备用机可只传 `reap=1`。
+
+### 3. 扩展部署（有域名，按需额外开启 AnyTLS 或 Snell v6）
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 reap=1 anyp=1 snellp=1 alns=1 ym=你的域名
 ```

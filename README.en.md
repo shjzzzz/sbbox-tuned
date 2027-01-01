@@ -14,7 +14,13 @@
 bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=your-domain.com
 ```
 
-### 2. Extended Protocols (Optionally Enable AnyTLS / Snell v6)
+### 2. Domainless / No-Cert Setup (3 Nodes: `SB-Hysteria2-BBR`, `TUIC`, `VLESS-Reality` with SPKI/SHA-256 Pinning)
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 tup=1 reap=1
+```
+> Zero domain, zero ACME cert, zero Cloudflare / Cloudflare DNS (uses Quad9 DoH + Google DoH). `Naive-H3`/`Naive-H2` require a real CA cert and are skipped automatically (enable later with `sbbox proto naive on` once a domain is ready). Append `snellp=1` to include Snell v6, or use `reap=1` alone for a minimal TCP-only Reality node.
+
+### 3. Extended Protocols (With Domain, Optionally Enable AnyTLS / Snell v6)
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 reap=1 anyp=1 snellp=1 alns=1 ym=your-domain.com
 ```

@@ -245,6 +245,7 @@ showmode() {
   echo "sbbox $SBBOX_VERSION — Sing-box-Only 协议安全加固代理脚本"
   echo "支持协议（2026梯队）：Hysteria2 / Naiveproxy(H3+H2) / Tuic / VLESS-Reality（可选：AnyTLS / Snell v6）"
   echo "默认四大主力（Hysteria2/Naive-H3+H2/TUIC/VLESS-Reality）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) alns=1 ym=你的域名"
+  echo "无域名免证书（Hysteria2/TUIC/VLESS-Reality，自动自签+指纹固定）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 tup=1 reap=1"
   echo "指定协议（三大 QUIC 主力）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 alns=1 ym=你的域名"
   echo "扩展协议（加开 AnyTLS/Snell）：bash <(curl -Ls https://raw.githubusercontent.com/shjzzzz/sbbox-tuned/main/sbbox.sh) hyp=1 nvp=1 tup=1 reap=1 anyp=1 snellp=1 alns=1 ym=你的域名"
   echo "管理菜单：sbbox（终端中直接输入）【或】 sbbox menu"
